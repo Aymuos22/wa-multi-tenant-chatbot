@@ -1,0 +1,87 @@
+# Lean EC2 stack: API + one dedicated WAHA Core instance per company.
+#
+# Each WAHA service uses the 'default' session (WAHA Core limitation) but
+# each instance is isolated via its own container, volume, and webhook URL.
+#
+# Adding a new company
+# --------------------
+# 1. Copy the waha-template block below, replace COMPANY_ID with the real UUID.
+# 2. Add a matching volume entry.
+# 3. In the UI → Company → Config tab, set:
+#      WAHA base URL override = http://waha-<SHORT_ID>:3000
+# 4. docker compose -f deploy/docker-compose.ec2.yml up -d waha-<SHORT_ID>
+# 5. In the UI, click "Create session" then "Load QR" and scan.
+#
+# Run from the deploy/ directory (or repository root with -f flag):
+#   cd deploy && docker compose -f docker-compose.ec2.yml up -d --build
+
+services:
+  # ── API ─────────────────────────────────────────────────────────────────────
+  api:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: runtime
+    command: >
+      uvicorn app.main:app
+      --host 0.0.0.0
+      --port 8000
+      --workers 1
+    ports:
+      - "8000:8000"
+    env_file:
+      - ../.env
+    environment:
+      APP_ENV: production
+      DEBUG: "false"
+      # Global fallback WAHA URL (used by companies with no waha_base_url_override)
+      WAHA_BASE_URL: http://waha-skgroup:3000
+    depends_on:
+      waha-skgroup:
+        condition: service_started
+      waha-rcs:
+        condition: service_started
+    restart: unless-stopped
+    mem_limit: 512m
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 25s
+
+  # ── WAHA: sk-group (company 33eaf707-06f1-4e30-93d8-d8da71afaa92) ──────────
+  waha-skgroup:
+    image: devlikeapro/waha:latest
+    environment:
+      WHATSAPP_API_KEY: ${WAHA_API_KEY}
+      WHATSAPP_HOOK_URL: http://api:8000/api/v1/webhooks/waha/33eaf707-06f1-4e30-93d8-d8da71afaa92/messages
+      WHATSAPP_HOOK_EVENTS: message
+    volumes:
+      - waha_sessions_skgroup:/app/.sessions
+    restart: unless-stopped
+    shm_size: "256mb"
+    mem_limit: 1024m
+
+  # ── WAHA: RCS (company 6fb68814-252b-4508-b221-e1ef611ae80f) ──────────────
+  waha-rcs:
+    image: devlikeapro/waha:latest
+    environment:
+      WHATSAPP_API_KEY: ${WAHA_API_KEY}
+      WHATSAPP_HOOK_URL: http://api:8000/api/v1/webhooks/waha/6fb68814-252b-4508-b221-e1ef611ae80f/messages
+      WHATSAPP_HOOK_EVENTS: message
+    volumes:
+      - waha_sessions_rcs:/app/.sessions
+    restart: unless-stopped
+    shm_size: "256mb"
+    mem_limit: 1024m
+
+volumes:
+  waha_sessions_skgroup:
+  waha_sessions_rcs:

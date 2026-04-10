@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Env / secrets
+.env
+.env.local
+secrets/
+*.pem
+
+# Frontend (source is tracked; omit install/build output and secrets)
+web
+web/node_modules
+web/dist/
+web/.env
+web/.env.local
+web/.vite/
+
+
+# DB / IDE
+*.db
+.idea/
+.vscode/
