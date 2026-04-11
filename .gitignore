@@ -18,7 +18,6 @@ secrets/
 *.pem
 
 # Frontend (source is tracked; omit install/build output and secrets)
-web
 web/node_modules
 web/dist/
 web/.env

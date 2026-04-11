@@ -1,0 +1,88 @@
+# Deploy static frontend to EC2 when pushing to branch `prod`.
+#
+# GitHub → Settings → Secrets and variables → Actions, add:
+#   EC2_HOST          Public DNS or IP
+#   EC2_USER          e.g. ubuntu, ec2-user
+#   EC2_SSH_KEY       Private key (full PEM, including BEGIN/END lines)
+#   VITE_SUPABASE_URL
+#   VITE_SUPABASE_ANON_KEY
+#   VITE_API_BASE_URL   e.g. https://your-api.example.com or /api/mindorax if nginx proxies
+# Optional:
+#   VITE_ADMIN_API_KEY
+#
+# The workflow creates DEPLOY_PATH on the server (sudo mkdir + chown to the SSH user).
+# Point nginx (or Caddy) root at that path and reload after deploy.
+
+name: Deploy frontend to EC2 (prod)
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [prod]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-prod-ec2
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    env:
+      # Override in repo Settings → Variables if you use a different path.
+      DEPLOY_PATH: ${{ vars.EC2_DEPLOY_PATH || '/var/www/wa-dashboard' }}
+      VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+      VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
+      VITE_ADMIN_API_KEY: ${{ secrets.VITE_ADMIN_API_KEY }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Install and build
+        run: npm ci && npm run build
+
+      - name: Upload to EC2
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          set -e
+          test -n "${EC2_HOST:-}" && test -n "${EC2_USER:-}" && test -n "${EC2_SSH_KEY:-}" || {
+            echo "Missing EC2_HOST, EC2_USER, or EC2_SSH_KEY secrets."
+            exit 1
+          }
+          mkdir -p ~/.ssh
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/ec2_deploy
+          chmod 600 ~/.ssh/ec2_deploy
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          SSH=(ssh -i ~/.ssh/ec2_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new)
+          QPATH=$(printf '%q' "$DEPLOY_PATH")
+          # %q-safe path; \$(id) is literal for the remote shell to expand (not the runner).
+          "${SSH[@]}" "${EC2_USER}@${EC2_HOST}" \
+            "sudo mkdir -p ${QPATH} && sudo chown -R \$(id -un):\$(id -gn) ${QPATH}"
+          RSYNC_RSH="ssh -i ~/.ssh/ec2_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          rsync -avz --delete -e "$RSYNC_RSH" dist/ "${EC2_USER}@${EC2_HOST}:${DEPLOY_PATH}/"
+
+      - name: Reload nginx (skip if not installed)
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          set -e
+          mkdir -p ~/.ssh
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/ec2_deploy
+          chmod 600 ~/.ssh/ec2_deploy
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          ssh -i ~/.ssh/ec2_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new \
+            "${EC2_USER}@${EC2_HOST}" \
+            'if command -v nginx >/dev/null 2>&1; then sudo nginx -t && sudo systemctl reload nginx; else echo "nginx not installed; skipping reload"; fi'
