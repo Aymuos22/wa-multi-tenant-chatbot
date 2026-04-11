@@ -229,6 +229,43 @@ class Settings(BaseSettings):
     )
 
     # ------------------------------------------------------------------ #
+    # Bot / spam protection
+    # ------------------------------------------------------------------ #
+    bot_protection_enabled: bool = Field(
+        default=True,
+        alias="BOT_PROTECTION_ENABLED",
+        description="Master switch for bot/spam detection on inbound messages.",
+    )
+    bot_rate_window_seconds: int = Field(
+        default=60,
+        alias="BOT_RATE_WINDOW_SECONDS",
+        description="Look-back window (seconds) for rate-flood detection.",
+    )
+    bot_max_messages_per_window: int = Field(
+        default=10,
+        alias="BOT_MAX_MESSAGES_PER_WINDOW",
+        description="Max customer messages allowed inside the rate window before blocking.",
+    )
+    bot_max_identical_messages: int = Field(
+        default=4,
+        alias="BOT_MAX_IDENTICAL_MESSAGES",
+        description="Max times the same message text may appear in the window before blocking.",
+    )
+    bot_burst_count: int = Field(
+        default=5,
+        alias="BOT_BURST_COUNT",
+        description="Number of consecutive messages inspected for ultra-fast burst detection.",
+    )
+    bot_burst_interval_seconds: float = Field(
+        default=2.0,
+        alias="BOT_BURST_INTERVAL_SECONDS",
+        description=(
+            "Max seconds between consecutive messages to count as a burst. "
+            "If all gaps in the last BOT_BURST_COUNT messages are below this, the sender is blocked."
+        ),
+    )
+
+    # ------------------------------------------------------------------ #
     # Security
     # ------------------------------------------------------------------ #
     secret_key: str = Field(

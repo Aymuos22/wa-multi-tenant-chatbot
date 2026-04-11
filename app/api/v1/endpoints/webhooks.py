@@ -65,6 +65,7 @@ from app.services.language_service import (
     resolve_reply_language,
 )
 from app.services.rag_service import RAGService
+from app.utils.bot_detection import block_conversation, is_bot_flood
 from app.utils.handoff_keywords import get_handoff_acknowledgement, is_human_request
 
 logger = logging.getLogger(__name__)
@@ -334,6 +335,19 @@ async def _process_inbound_message(
     conv = await conv_svc.create_or_get_conversation(company_id, customer_phone)
     sticky_reply_lang = conv.detected_language
 
+    # ── Bot / spam: reject already-blocked senders immediately ────────
+    if getattr(conv, "is_blocked", False):
+        logger.info(
+            "Inbound message from blocked sender ignored",
+            extra={
+                "conversation_id": str(conv.id),
+                "company_id": str(company_id),
+                "customer_phone": customer_phone,
+                "block_reason": getattr(conv, "block_reason", None),
+            },
+        )
+        return
+
     # ── Deduplication ─────────────────────────────────────────────────
     if external_message_id:
         msg_repo = MessageRepository(db)
@@ -358,6 +372,25 @@ async def _process_inbound_message(
         language=lang,
         waha_message_id=external_message_id,
     )
+
+    # ── Bot / spam: run detection on accumulated history ──────────────
+    s = get_settings()
+    if s.bot_protection_enabled:
+        _msg_repo_bot = MessageRepository(db)
+        recent_customer_msgs = await _msg_repo_bot.list_recent_customer_messages(
+            conv.id, limit=20
+        )
+        block_reason = is_bot_flood(
+            recent_customer_msgs,
+            window_seconds=s.bot_rate_window_seconds,
+            max_messages=s.bot_max_messages_per_window,
+            max_identical=s.bot_max_identical_messages,
+            burst_count=s.bot_burst_count,
+            burst_interval_seconds=s.bot_burst_interval_seconds,
+        )
+        if block_reason:
+            await block_conversation(conv, block_reason, db)
+            return
 
     config_repo = CompanyConfigRepository(db)
     config = await config_repo.get_by_company(company_id)

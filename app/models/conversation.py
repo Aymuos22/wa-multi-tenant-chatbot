@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, List, Optional
 
-from sqlalchemy import DateTime, ForeignKey, String, Uuid, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, new_uuid
@@ -84,6 +84,22 @@ class Conversation(Base, TimestampMixin):
         DateTime(timezone=True),
         nullable=True,
         comment="Timestamp of the most recent message",
+    )
+
+    # ------------------------------------------------------------------ #
+    # Bot / spam protection
+    # ------------------------------------------------------------------ #
+    is_blocked: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
+        comment="True when the sender has been identified as a bot or spammer",
+    )
+    block_reason: Mapped[Optional[str]] = mapped_column(
+        Text,
+        nullable=True,
+        comment="Human-readable reason this conversation was blocked",
     )
 
     # ------------------------------------------------------------------ #
